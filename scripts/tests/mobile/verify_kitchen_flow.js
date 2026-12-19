@@ -87,6 +87,12 @@ async function chooseDinner(page, panel) {
 /* 提醒属于具体日期，开饭时间更改或提前开做时不应再响 */
 async function checkDinnerClock(page, panel, loaded) {
   await panel.locator(".van-tab").last().click();
+  const cooking = panel.locator(".cooking-plan");
+  await cooking.getByText("全程约 10 分钟").waitFor();
+  await cooking.getByText("切番茄、切葱，打散鸡蛋").waitFor();
+  assert.doesNotMatch(await cooking.innerText(), /[0-9]{1,2}:[0-9]{2}/);
+  assert.equal(await panel.locator('input[type="time"]').count(), 0);
+  await cooking.getByText("定点提醒", { exact: true }).click();
   const input = panel.getByLabel("开饭时间", { exact: true });
   await input.fill("19:30");
   await panel.locator(".pot-switch .van-switch").click();
@@ -100,8 +106,9 @@ async function checkDinnerClock(page, panel, loaded) {
   await task.getByText("提醒", { exact: true }).click();
   await page.reload();
   await page.waitForFunction(loaded);
-  await page.locator(".kitchen-tools").getByText("开饭时间").click();
+  await page.locator(".kitchen-tools").getByText("烹饪计划").click();
   await panel.locator(".week-dates button").nth(1).click();
+  await panel.getByText("定点提醒", { exact: true }).click();
   await task.getByText("取消提醒").waitFor();
   assert.equal(await input.inputValue(), "19:45");
   assert.equal(await panel.locator(".pot-switch .van-switch").getAttribute("aria-checked"), "true");

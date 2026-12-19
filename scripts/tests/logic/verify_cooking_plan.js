@@ -1,0 +1,200 @@
+const assert = require("node:assert/strict");
+
+/* 测试复用正式的菜谱编号、时间和步骤，模板过期时能尽早发现 */
+function planSample(app) {
+  const library = app.RECIPES_DATA.concat(app.RECIPE_CURATED_LIBRARY);
+  const meals = [];
+  for (const id of ["howtocook_ca670c5a113ea88e", "tomato_egg", "howtocook_c57bcc7e9419062d"]) {
+    const recipe = app.findRecipeInList(library, id);
+    meals.push({ recipeId: id, recipe: recipe, servings: 2, name: recipe.name });
+  }
+  meals.push({ name: "米饭", recipeId: "rice", minutes: 38, hands: 3, keepWarm: true, recipe: { cookMinutes: 38 } });
+  return meals;
+}
+
+/* 独立复核前置、手上操作、同锅换菜和灶眼占用，结束与开始相接是合法的 */
+function checkCapacity(app, plan) {
+  const rows = app.planRows(plan);
+  const byId = new Map();
+  const pots = [0, 0];
+  const burners = [0, 0];
+  var hands = 0;
+  var end = 0;
+  for (const row of rows) {
+    assert.ok(row.until > row.at);
+    byId.set(row.id, row);
+    if (!app.planPassive(row)) {
+      assert.ok(row.at >= hands, row.id + " 抢占人手");
+      hands = row.until;
+    }
+    end = Math.max(end, row.until);
+  }
+  assert.equal(plan.total, end);
+  for (const row of rows) {
+    for (const earlier of row.needs) {
+      assert.ok(byId.get(earlier).until <= row.at, row.id + " 越过前置步骤");
+    }
+  }
+  for (const dish of plan.dishes) {
+    if (dish.cooker) {
+      continue;
+    }
+    const first = app.planPart(dish, "fire") || app.planPart(dish, "finish");
+    const finish = app.planPart(dish, "finish");
+    const wash = app.planPart(dish, "wash");
+    assert.ok(first.at >= burners[dish.stove]);
+    if (pots[dish.pot]) {
+      assert.ok(wash && wash.at >= pots[dish.pot] && wash.until <= first.at);
+    } else {
+      assert.equal(wash, null);
+    }
+    pots[dish.pot] = finish.until;
+    burners[dish.stove] = finish.until;
+  }
+}
+
+/* 按时间推进到确认出锅，不用等待真实的炖煮时间 */
+function runPlan(app, plan) {
+  var now = 0;
+  for (var i = 0; i <= 30; i = i + 1) {
+    checkCapacity(app, plan);
+    const progress = app.cookingProgress(plan, now);
+    if (progress.complete) {
+      return plan;
+    }
+    var next = progress.next;
+    for (const timer of progress.timers) {
+      if (!next || timer.until < next.until) {
+        next = timer;
+      }
+    }
+    assert.ok(next);
+    now = Math.max(now, next.until);
+    plan = app.changeCookingPlan(plan, next.id, now);
+    assert.ok(plan, next.id);
+  }
+  assert.fail("计划没有收尾");
+}
+
+/* 同一份进度分叉成两种延误。加时不能重新启动另一台设备或重复确认已做步骤 */
+function verifyDelays(app, meals) {
+  var plan = app.buildCookingPlan([meals[0], meals[1], meals[3]], 1, 1);
+  assert.equal(plan.total, 83 * 60);
+  const tasks = app.planRows(plan);
+  assert.equal(tasks.find(isRice).until, 78 * 60);
+  assert.equal(app.changeCookingPlan(plan, "d1/finish", 0), null);
+  plan.date = "2026-12-19";
+  plan.startedAt = 1000;
+  assert.ok(app.validCookingPlan(plan));
+  const broken = app.clonePlainData(plan);
+  broken.dishes[0].rows[0].needs.push("d0/finish");
+  assert.equal(app.validCookingPlan(broken), false);
+  for (const row of tasks) {
+    if (!app.planPassive(row) && row.until <= 64 * 60) {
+      plan = app.changeCookingPlan(plan, row.id, row.until);
+    }
+  }
+  assert.equal(app.changeCookingPlan(plan, "d1/prep", 64 * 60), null);
+  assert.equal(app.cookingProgress(plan, 65 * 60).current, null);
+  const slowMeat = app.changeCookingPlan(plan, "d0/simmer", 65 * 60, 10);
+  assert.equal(slowMeat.total, 93 * 60);
+  assert.equal(app.planRows(slowMeat).find(isRice).until, 78 * 60);
+  assert.equal(app.changeCookingPlan(slowMeat, "d0/simmer", 65 * 60, 5).total, 98 * 60);
+  assert.equal(runPlan(app, slowMeat).total, 93 * 60);
+
+  const ready = app.changeCookingPlan(plan, "d0/simmer", 65 * 60);
+  const served = app.changeCookingPlan(ready, "d0/finish", 75 * 60);
+  const slowRice = app.changeCookingPlan(served, "d2/rice", 75 * 60, 10);
+  assert.equal(slowRice.total, 88 * 60);
+  assert.equal(app.planPart(slowRice.dishes[1], "finish").at, 82 * 60);
+  assert.equal(app.planScore(slowRice)[1], 3 * 60);
+  assert.equal(app.cookingProgress(slowRice, 75 * 60).current.kind, "wash");
+  assert.equal(runPlan(app, slowRice).total, 88 * 60);
+  const frying = app.changeCookingPlan(served, "d1/wash", 77 * 60);
+  const later = app.changeCookingPlan(frying, "d2/rice", 78 * 60, 10);
+  assert.equal(app.planPart(later.dishes[1], "finish").at, 77 * 60);
+
+  /* 根据设备任务查找米饭，不依赖数组排序 */
+  function isRice(row) {
+    return row.kind === "rice";
+  }
+}
+
+/* 重开后复用待确认步骤。重复操作不会触发第二次下厨记录或库存确认 */
+function verifyPlanView(app, meal) {
+  const view = app.createCookingPlanView();
+  const page = view.data();
+  const stored = app.buildCookingPlan([meal], 1, 1);
+  stored.date = "2026-12-19";
+  stored.startedAt = Date.now();
+  page.toolsKey = "test.cooking";
+  page.dishIndex = { tomato_egg: meal.recipe };
+  page.checks = {};
+  var records = 0;
+  var stock = 0;
+  Object.assign(page, view.methods);
+  page.recordPlanDish = record;
+  page.settleKitchenDish = settle;
+  app.writeStoredJson(page.toolsKey + ".cooking.v1", stored);
+  view.mounted.call(page);
+  page.liveProgress = view.computed.liveProgress.call(page);
+  page.actOnPlan(page.liveProgress.current);
+  view.mounted.call(page);
+  page.liveProgress = view.computed.liveProgress.call(page);
+  const finish = page.liveProgress.current;
+  assert.equal(finish.kind, "finish");
+  page.actOnPlan(finish);
+  page.liveProgress = view.computed.liveProgress.call(page);
+  page.actOnPlan(finish);
+  assert.equal(records, 1);
+  assert.equal(stock, 1);
+  assert.ok(page.liveProgress.complete);
+  page.toolsKey = "test.another";
+  view.mounted.call(page);
+  assert.equal(page.cookingSession, null);
+
+  /* 只计数，不改动其他用例的下厨记录 */
+  function record() {
+    records = records + 1;
+    return true;
+  }
+
+  /* 检查传回的菜谱和人数来自本餐 */
+  function settle(date, dish, servings) {
+    assert.equal(date, stored.date);
+    assert.equal(dish.id, meal.recipeId);
+    assert.equal(servings, meal.servings);
+    stock = stock + 1;
+  }
+}
+
+/* 单双锅、单双灶和缺失时长都在离线环境验证 */
+function verifyCookingPlan(app) {
+  const meals = planSample(app);
+  const original = JSON.stringify(meals);
+  verifyDelays(app, meals);
+  verifyPlanView(app, meals[1]);
+  for (const pots of [1, 2]) {
+    for (const burners of [1, 2]) {
+      runPlan(app, app.buildCookingPlan(meals, pots, burners));
+    }
+  }
+  assert.equal(JSON.stringify(meals), original);
+  assert.equal(app.buildCookingPlan([{ done: true }], 1, 1), null);
+  const manual = { recipeId: "extra", name: "自备菜", recipe: { cookMinutes: 12 } };
+  assert.equal(app.buildCookingPlan([manual], 1, 1).dishes[0].fallback, true);
+  assert.throws(tooMany, /最多/);
+  assert.throws(noTime, /耗时/);
+
+  /* 限制排列规模，不能静默跳过多选的菜 */
+  function tooMany() {
+    app.buildCookingPlan(meals.concat(manual), 1, 1);
+  }
+
+  /* 缺失耗时不能当成已经完成 */
+  function noTime() {
+    app.buildCookingPlan([{ name: "未知", recipe: {} }], 1, 1);
+  }
+}
+
+module.exports = verifyCookingPlan;

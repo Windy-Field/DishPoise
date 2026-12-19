@@ -1,0 +1,180 @@
+/* 烹饪计划沿用厨房抽屉的纸色和字号，小屏上先让菜名换行 */
+.cooking-plan {
+  color: var(--zw-ink);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.plan-picks,
+.plan-choice,
+.plan-choice label,
+.plan-setting,
+.plan-options label,
+.plan-running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.plan-picks,
+.plan-setting,
+.plan-running {
+  flex-wrap: wrap;
+}
+
+.cooking-plan .row-action {
+  padding-inline: 4px;
+}
+
+.plan-choice,
+.plan-setting,
+.plan-options label {
+  min-height: 44px;
+  border-bottom: 1px solid var(--zw-border);
+}
+
+.plan-choice label {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding-block: 10px;
+}
+
+.plan-options label input,
+.plan-choice input {
+  accent-color: var(--leaf);
+  font: inherit;
+  color: inherit;
+}
+
+.cooking-plan input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0 4px 0 0;
+}
+
+.plan-choice input[type="number"],
+.plan-options label input[type="number"] {
+  width: 84px;
+  border: 1px solid var(--zw-border);
+  border-radius: 8px;
+  padding: 6px;
+  background: var(--zw-surface);
+}
+
+.plan-card,
+.plan-options,
+.plan-running {
+  background: var(--zw-warm-tint);
+  padding: 12px 14px;
+  margin: 10px 0 16px;
+  border-radius: 14px;
+}
+
+.plan-card {
+  background: var(--leaf-wash);
+}
+
+.plan-card > .plan-picks {
+  margin-bottom: 12px;
+}
+
+.plan-card strong {
+  font: 760 21px/1.4 var(--book);
+  color: var(--leaf);
+}
+
+.plan-card small,
+.plan-order small {
+  color: var(--zw-ink-sub);
+  font-size: 12px;
+}
+
+.plan-kicker,
+.plan-method summary {
+  color: var(--leaf);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.plan-kicker {
+  margin: 16px 0 4px;
+}
+
+.plan-method {
+  margin-bottom: 8px;
+}
+
+.plan-method summary {
+  cursor: pointer;
+  padding-block: 8px;
+}
+
+.plan-method p,
+.plan-wait {
+  margin: 10px 0;
+}
+
+.plan-running {
+  margin-block: 8px;
+  padding-bottom: 4px;
+}
+
+.plan-running .plan-picks {
+  flex: 1 0 100%;
+  gap: 2px;
+}
+
+.plan-due,
+.plan-warning {
+  color: var(--zw-amber-text);
+  background: var(--zw-amber-soft);
+}
+
+.plan-warning {
+  padding: 10px;
+  border-radius: 8px;
+}
+
+.plan-order {
+  list-style: none;
+  padding: 0;
+}
+
+.plan-order li {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding-bottom: 15px;
+}
+
+.plan-order li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 27px;
+  bottom: 2px;
+  left: 12px;
+  border-left: 1px solid var(--zw-terra-border);
+}
+
+.plan-index {
+  flex: 0 0 25px;
+  height: 25px;
+  border-radius: 50%;
+  color: var(--leaf);
+  background: var(--leaf-wash);
+  font: 600 13px/25px sans-serif;
+  text-align: center;
+}
+
+.plan-order [aria-current="step"] .plan-index {
+  color: white;
+  background: var(--action-orange);
+}
+
+.plan-done {
+  color: var(--zw-ink-muted);
+}

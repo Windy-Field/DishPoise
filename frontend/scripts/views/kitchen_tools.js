@@ -201,10 +201,14 @@ function createKitchenToolsView() {
   }
 
   /* 用户既能点选菜谱，也能只给自己的事情填一个预计时长 */
-  function addQuickTask(dish) {
+  function addQuickTask(dish, cooker) {
     var name = markdownText(this.quickName).trim();
     var minutes = Number(this.quickMinutes);
     var id = "";
+    if (cooker) {
+      name = cooker.name;
+      minutes = cooker.hands + cooker.machine;
+    }
     if (dish) {
       id = dish.id;
       name = dish.name;
@@ -230,13 +234,19 @@ function createKitchenToolsView() {
       date: this.selectedDay, recipeId: id, name: name,
       servings: this.currentServings, minutes: minutes
     };
-    if (!dish) {
+    if (cooker) {
+      task.cooker = true;
+      task.hands = cooker.hands;
+      task.keepWarm = cooker.keepWarm;
+    } else if (!dish) {
       storeMarkdown(task, "name", this.quickName);
     }
     list.push(task);
     if (this.saveTools(this.handwritten, list)) {
-      this.quickName = "";
-      this.quickMinutes = "";
+      if (!cooker) {
+        this.quickName = "";
+        this.quickMinutes = "";
+      }
       this.choosingDuration = false;
       this.choosingMeal = false;
       this.planSearch = "";

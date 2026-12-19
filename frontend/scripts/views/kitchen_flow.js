@@ -218,6 +218,17 @@ function createKitchenFlowView() {
     var date = this.cookingDate || today;
     var dish = this.activeRecipe;
     this.cookingDate = "";
+    if (this.cookingSession) {
+      this.syncPlanFinish(date, dish.id);
+    }
+    this.settleKitchenDish(date, dish, this.currentServings);
+    this.currentServings = this.accountState.defaultServings;
+    this.currentStepIndex = 0;
+    this.prepCheckedMap = {};
+  }
+
+  /* 单菜和多菜共用菜单核销与库存确认，多菜不重置当前打开的单菜 */
+  function settleKitchenDish(date, dish, servings) {
     this.removeQuickTask(date, dish.id);
     if (this.weekDates.includes(date)) {
       this.selectedDay = date;
@@ -229,11 +240,7 @@ function createKitchenFlowView() {
         break;
       }
     }
-    var usage = usedStock(this.stock, dish, this.currentServings);
-    // 先按本顿人数扣库存，再为下一顿恢复默认人数和备料进度
-    this.currentServings = this.accountState.defaultServings;
-    this.currentStepIndex = 0;
-    this.prepCheckedMap = {};
+    var usage = usedStock(this.stock, dish, servings);
     if (!usage.labels.length) {
       return;
     }
@@ -298,7 +305,7 @@ function createKitchenFlowView() {
       openTodayMenu: openTodayMenu, chooseStockMeal: chooseStockMeal,
       createFromStock: createFromStock, shopForDay: shopForDay, rememberDinner: rememberDinner,
       commitKitchenPair: commitKitchenPair, storePurchases: storePurchases, clearReceipt: clearReceipt,
-      completeKitchenMeal: completeKitchenMeal
+      completeKitchenMeal: completeKitchenMeal, settleKitchenDish: settleKitchenDish
     }
   };
 }

@@ -233,6 +233,19 @@ function createCookingView() {
     return text;
   }
 
+  /* 计划内直接展开当前段的做法，沿用该菜人数，不改变单菜跟做的计时和位置 */
+  function planDirections(dish, row) {
+    var recipe = this.dishIndex[dish.recipeId];
+    var result = [];
+    if (recipe && recipe.steps && row.to) {
+      for (var step of recipe.steps.slice(row.from, row.to)) {
+        var parts = measureStep(recipe, step, dish.servings);
+        result.push(stepInstructions.call({ activeStep: step, stepAdditions: parts }));
+      }
+    }
+    return result;
+  }
+
   /* 从每一步的用量中找出调料，保留分次加入的先后次序 */
   function seasoningPlan() {
     var plan = [];
@@ -470,6 +483,7 @@ function createCookingView() {
     },
     methods: {
       handleOpenRecipe: methodOpenRecipe,
+      planDirections: planDirections,
       beginNote: beginNote,
       saveNote: saveNote,
       closeNote: closeNote,

@@ -47,6 +47,7 @@ var zaoweiAppConfig = {
     createKitchenToolsView(),
     createKitchenFlowView(),
     createMealReminderView(),
+    createCookingPlanView(),
     createHomeView(),
     createHomeSearchView(),
     createMarketView(),

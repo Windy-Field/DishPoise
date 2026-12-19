@@ -72,7 +72,8 @@ function combineMealTimes(planned, quick, index, dates) {
     if (dish) {
       meals.push({
         recipe: dish, recipeId: item.recipeId, name: dish.name, nameMarkdown: item.nameMarkdown,
-        servings: item.servings, date: item.date, temporary: true, minutes: item.minutes
+        servings: item.servings, date: item.date, temporary: true, minutes: item.minutes,
+        cooker: item.cooker, hands: item.hands, keepWarm: item.keepWarm
       });
     }
   }

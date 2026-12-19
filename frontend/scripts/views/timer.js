@@ -261,6 +261,9 @@ function createTimerView() {
   function refreshTimers() {
     var now = Date.now();
     this.currentMinute = Math.floor(now / MINUTE_MS);
+    if (this.cookingSession) {
+      this.tickCookingPlan(now);
+    }
     for (var index = 0; index < this.timers.length; index = index + 1) {
       var timer = this.timers[index];
       if (advanceTimer(timer, now)) {

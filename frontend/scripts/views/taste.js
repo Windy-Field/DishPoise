@@ -289,17 +289,23 @@ function createTasteView() {
     }
   }
 
+  /* 多菜计划的出锅记录不切换当前正在看的菜谱 */
+  function recordPlanDish(dish) {
+    return saveMeal.call(this, mealReview(), "", dish);
+  }
+
   /* 手动补记、跟做出锅和写评价共用一条保存路径，空间不足时不改页面状态 */
-  function saveMeal(review, reflection) {
-    if (!this.activeRecipe) {
+  function saveMeal(review, reflection, selected) {
+    var dish = selected || this.activeRecipe;
+    if (!dish) {
       return;
     }
     var record = {
       recordId: newKitchenId(),
       cookedAt: Date.now(),
-      recipeId: this.activeRecipe.id,
-      recipeName: this.activeRecipe.name,
-      nameMarkdown: this.activeRecipe.nameMarkdown || "",
+      recipeId: dish.id,
+      recipeName: dish.name,
+      nameMarkdown: dish.nameMarkdown || "",
       dateText: formatTodayShortDate(),
       stars: null,
       feedbackLabel: "",
@@ -311,7 +317,7 @@ function createTasteView() {
     }
     var history = this.cookHistory.slice();
     history.unshift(record);
-    if (!storeMealReview(this, history, record, review, this.activeRecipe)) {
+    if (!storeMealReview(this, history, record, review, dish)) {
       vant.showToast("记录未保存，请检查本机空间");
       return;
     }
@@ -342,6 +348,7 @@ function createTasteView() {
     methods: {
       changePersonalization: changePersonalization,
       finishMeal: finishMeal,
+      recordPlanDish: recordPlanDish,
       markCooked: markCooked,
       changeLearning: changeLearning,
       prepareTasteDraft: prepareTasteDraft,
