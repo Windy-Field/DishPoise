@@ -63,16 +63,31 @@ function tagGrams(value, unit) {
   return "";
 }
 
-/* 只相乘有明确乘号的规格，两个独立重量或赠品不能默认并到净重里 */
-function tagPackage(text) {
+/* 包数可写在克重前或后，分别保留单包重量和计价包数，包装单位有冲突时不猜测 */
+function tagPackage(text, priceUnit, priceCount) {
   var weights = new Set();
-  var pattern = /(?:(\d+)(?:盒|袋|包|瓶|份)?×)?(\d+(?:\.\d+)?)(公斤|千克|kg|g|克|斤)(?:×(\d+))?/g;
+  var pattern = /(?:(\d+)([盒袋包瓶份])?×)?(?:每([盒袋包瓶份]))?(\d+(?:\.\d+)?)(公斤|千克|kg|g|克|斤)(?:\/([盒袋包瓶份]))?(?:×(\d+)([盒袋包瓶份])?)?/g;
   for (var match of text.matchAll(pattern)) {
-    var count = Number(match[1] || match[4] || 1);
-    if (match[1] && match[4] || !Number.isSafeInteger(count) || count < 1) {
+    var count = Number(match[1] || match[7] || 1);
+    if (match[1] && match[7] || !Number.isSafeInteger(count) || count < 1) {
       return "";
     }
-    weights.add(tagGrams(Number(match[2]) * count, match[3]));
+    // “2盒×”“每盒”“/盒”“×2盒”中的单位需要彼此一致
+    var units = new Set([match[2], match[3], match[6], match[8]]);
+    units.delete(undefined);
+    if (units.size > 1) {
+      return "";
+    }
+    if (priceUnit) {
+      if (units.size && !units.has(priceUnit) || !units.size && (count > 1 || priceCount > 1)) {
+        return "";
+      }
+      if (!Number.isSafeInteger(priceCount) || priceCount < 1) {
+        return "";
+      }
+      count = priceCount;
+    }
+    weights.add(tagGrams(Number(match[4]) * count, match[5]));
   }
   if (weights.size === 1) {
     return weights.values().next().value;
@@ -80,9 +95,18 @@ function tagPackage(text) {
   return "";
 }
 
+/* 把“每盒3元”和“2盒6元”统一为带计价单位的报价，原始规格仍单独解析 */
+function formatPackPrice(raw, count, unit, price) {
+  if (count === "每") {
+    count = "";
+  }
+  return price + "元/" + count + unit;
+}
+
 /* 保留每个报价自己的计价单位，不能把每公斤的会员价套到整盒重量上 */
 function tagOffers(text) {
   var offers = [];
+  text = text.replace(/(每|\d+)([盒袋包瓶份])[:¥]*(?:共|合计|单价)?(\d+(?:\.\d+)?)元(?!\/)/g, formatPackPrice);
   var seen = new Set();
   var pattern = /(?:(会员专享价|会员价|原价|折扣价|折后价|优惠价|促销价|特价|活动价|现价|总价|售价|合计|实付|金额|价格|单价|¥)[:¥元]*)?(\d+(?:\.\d+)?)(元)?(?:\/(\d+(?:\.\d+)?)?(公斤|千克|kg|斤|克|g|盒|袋|包|瓶|份))?/g;
   for (var match of text.matchAll(pattern)) {
@@ -95,7 +119,10 @@ function tagOffers(text) {
     }
     var unit = match[5] || "";
     var grams = "";
-    if (unit && !/^(盒|袋|包|瓶|份)$/.test(unit)) {
+    var packCount = 0;
+    if (/^[盒袋包瓶份]$/.test(unit)) {
+      packCount = Number(match[4] || 1);
+    } else if (unit) {
       grams = tagGrams(match[4] || 1, unit);
     }
     var label = match[1] || "标价";
@@ -105,7 +132,7 @@ function tagOffers(text) {
     }
     var key = price + suffix;
     if (!seen.has(key)) {
-      offers.push({ label: label + " " + price + " 元" + suffix, price: price, grams: grams, unit: unit });
+      offers.push({ label: label + " " + price + " 元" + suffix, price: price, grams: grams, unit: unit, packCount: packCount });
       seen.add(key);
     }
   }
@@ -119,13 +146,14 @@ function parsePriceTag(rawText, market) {
   var offers = tagOffers(text);
   var gift = /买.{1,5}[赠送]|赠|送[一二三四五六七八九十\d]/.test(text);
   var weightText = text.replace(/\/(?:\d+(?:\.\d+)?)?(?:公斤|千克|kg|斤|克|g)/g, "");
+  weightText = weightText.replace(/\/([盒袋包瓶份])[,，]?(\d+)\1装/g, "/$1×$2$1");
   var grams = tagPackage(weightText);
   var result = { price: "", grams: grams, ingredientId: "", offers: offers, hint: "" };
   for (var offer of offers) {
     if (!offer.unit) {
       offer.grams = grams;
-    } else if (!offer.grams && !weightText.includes("×")) {
-      offer.grams = grams;
+    } else if (offer.packCount) {
+      offer.grams = tagPackage(weightText, offer.unit, offer.packCount);
     }
     if (gift) {
       offer.grams = "";

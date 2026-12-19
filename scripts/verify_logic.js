@@ -438,7 +438,19 @@ function verifyTagsAndImages(context) {
   assertTrue(choice.offers[1].grams === 500 && choice.offers[2].grams === 1000, "选择报价时应保留对应单位");
   var gift = context.parsePriceTag("番茄 250g 买二送一 6元", prices);
   assertTrue(gift.price === "" && gift.grams === "" && gift.hint.includes("买赠"), "不能默认赠品与商品同重");
-  assertTrue(context.parsePriceTag("250g×2盒 6元/盒", prices).grams === "", "每盒价格不能套用到整组");
+  var perBox = context.parsePriceTag("250g×2盒 6元/盒", prices);
+  assertTrue(perBox.grams === 250 && perBox.price === 6, "每盒价格不能套用到整组");
+  var labels = ["250g/盒×2盒，合计6元", "2盒×250g/盒，合计6元", "每盒250g，2盒6元", "250g/盒 2盒装，合计6元"];
+  for (var label of labels) {
+    var group = context.parsePriceTag(label, prices);
+    assertTrue(group.grams === 500 && group.price === 6, "整组标价应按两盒总重计算 " + label);
+  }
+  var twoPrices = context.parsePriceTag("250g×2盒，每盒3元，会员价5元/2盒", prices);
+  assertTrue(twoPrices.price === "" && twoPrices.offers.length === 2, "单盒与整组报价应供用户选择");
+  assertTrue(twoPrices.offers[0].grams === 250 && twoPrices.offers[0].price === 3, "单盒报价只对应一盒");
+  assertTrue(twoPrices.offers[1].grams === 500 && twoPrices.offers[1].price === 5, "会员价对应两盒");
+  assertTrue(context.parsePriceTag("250g×2 6元/盒", prices).grams === "", "包装单位不明确时应手动核对");
+  assertTrue(context.parsePriceTag("250g/盒×2袋，合计6元", prices).grams === "", "盒与袋的规格不能混算");
   assertTrue(context.parsePriceTag("番茄 200g 500g 6元", prices).grams === "", "多个净重不能只取第一个");
   var unknown = context.parsePriceTag("未识别", prices);
   assertTrue(unknown.price === "" && unknown.grams === "", "未知重量和单价必须留空");
