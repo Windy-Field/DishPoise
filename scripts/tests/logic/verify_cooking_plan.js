@@ -168,11 +168,115 @@ function verifyPlanView(app, meal) {
   }
 }
 
+/* 同一份计划从目标时间倒推，分别检查备菜、淘米、跨年和实际开饭时间 */
+function verifyDinnerClock(app, meals) {
+  var menu = app.clonePlainData([meals[0], meals[1], meals[3]]);
+  for (var meal of menu) {
+    meal.date = "2027-01-01";
+  }
+  var tasks = app.buildParallelSchedule(menu, "19:00", true);
+  assert.equal(tasks.length, 3);
+  assert.equal(tasks[0].label, "17:37");
+  assert.equal(tasks[1].label, "18:17");
+  assert.equal(tasks[1].meal, menu[2]);
+  assert.equal(tasks[2].label, "18:37");
+  assert.equal(tasks[2].meal, menu[1]);
+  var settings = { pots: 2, burners: 1, excluded: [], durations: {} };
+  for (var burners of [1, 2]) {
+    settings.burners = burners;
+    var draft = app.prepareDinner(menu, settings);
+    var schedule = app.buildParallelSchedule(draft.selected, "00:10", false, draft.plan);
+    assert.equal(schedule[0].startsAt, new Date(2027, 0, 1, 0, 10).getTime() - draft.plan.total * 1000);
+    assert.match(schedule[0].label, /^前一天 /);
+  }
+  settings.excluded = [menu[0].recipeId];
+  menu[1].recipe.cookMinutes = null;
+  var missing = app.prepareDinner(menu, settings);
+  assert.match(missing.warning, /耗时/);
+  assert.equal(app.buildParallelSchedule(missing.selected, "19:00", false, missing.plan).length, 0);
+  settings.durations[menu[1].recipeId] = 11;
+  var selected = app.prepareDinner(menu, settings);
+  assert.equal(selected.selected.length, 2);
+  assert.equal(selected.plan.total, 38 * 60);
+  assert.equal(menu[1].recipe.cookMinutes, null);
+  assert.equal(app.dinnerStartMinute(selected.plan, "25:10"), null);
+  var page = app.createCookingPlanView().methods;
+  assert.equal(page.expectedDinner({ startedAt: new Date(2026, 11, 31, 23, 30).getTime(), total: 38 * 60 }), "1月1日 00:08");
+}
+
+/* 复现炖肉中途挪走淘米空档的旧问题，并验证两道快炒都能靠近开饭 */
+function verifyStablePlan(app, meals) {
+  var broccoli = app.findRecipeInList(app.RECIPES_DATA, "garlic_broccoli");
+  var side = { recipeId: broccoli.id, recipe: broccoli, name: broccoli.name, servings: 2 };
+  var dinner = app.buildCookingPlan([meals[1], side, meals[0], meals[3]], 1, 1);
+  assert.equal(dinner.total, 93 * 60);
+  var cooked = runPlan(app, dinner);
+  assert.equal(cooked.total, dinner.total);
+  assert.equal(app.planPart(cooked.dishes[3], "load").at, app.planPart(dinner.dishes[3], "load").at);
+  // 切菜晚三秒也能照常淘米，不应跳到下一段大空档
+  var late = dinner;
+  for (var row of app.planRows(dinner)) {
+    if (row.kind === "prep" && row.until === 50 * 60) {
+      late = app.changeCookingPlan(late, row.id, row.until + 3);
+      break;
+    }
+    if (!app.planPassive(row)) {
+      late = app.changeCookingPlan(late, row.id, row.until);
+    }
+  }
+  assert.equal(late.total, dinner.total);
+  assert.equal(app.planPart(late.dishes[3], "load").at, 50 * 60 + 3);
+  checkCapacity(app, late);
+  var quick = app.buildCookingPlan([meals[1], side, meals[3]], 1, 1);
+  assert.equal(quick.total, 38 * 60);
+  assert.ok(app.planPart(quick.dishes[0], "finish").until >= 25 * 60);
+  assert.equal(runPlan(app, quick).total, quick.total);
+}
+
+/* 用正式菜谱逐步推进所有两菜、三菜组合，检查按时确认不应导致排程漂移 */
+function verifyPlanCombinations(app, rice) {
+  const library = app.RECIPES_DATA.concat(app.RECIPE_CURATED_LIBRARY, app.RECIPE_SEARCH_POOL);
+  const hot = [];
+  const ids = Object.keys(app.PLAN_STIR_FRIES).concat(Object.keys(app.PLAN_BRAISES));
+  for (const id of ids) {
+    const recipe = app.findRecipeInList(library, id);
+    const meal = { recipeId: id, recipe: recipe, name: recipe.name, servings: 2 };
+    assert.equal(app.planDish(meal, 0).fallback, false, "步骤模板失效 " + id);
+    hot.push(meal);
+  }
+  const plain = Object.assign({}, rice, { keepWarm: false });
+  var count = 0;
+  for (var i = 0; i < hot.length; i = i + 1) {
+    for (var j = i + 1; j < hot.length; j = j + 1) {
+      checkMenu([hot[i], hot[j]]);
+      for (var k = j + 1; k < hot.length; k = k + 1) {
+        checkMenu([hot[i], hot[j], hot[k]]);
+      }
+    }
+  }
+  console.log("按时完成的多菜排程检查", count, "组");
+
+  /* 分别试不煮饭、普通电饭煲和自动保温，锅数和灶眼独立约束 */
+  function checkMenu(menu) {
+    for (const meals of [menu, menu.concat(plain), menu.concat(rice)]) {
+      for (const stove of [[1, 1], [2, 1], [2, 2]]) {
+        const plan = app.buildCookingPlan(meals, stove[0], stove[1]);
+        const finish = runPlan(app, plan);
+        assert.equal(finish.total, plan.total);
+        count = count + 1;
+      }
+    }
+  }
+}
+
 /* 单双锅、单双灶和缺失时长都在离线环境验证 */
 function verifyCookingPlan(app) {
   const meals = planSample(app);
   const original = JSON.stringify(meals);
   verifyDelays(app, meals);
+  verifyDinnerClock(app, meals);
+  verifyStablePlan(app, meals);
+  verifyPlanCombinations(app, meals[3]);
   verifyPlanView(app, meals[1]);
   for (const pots of [1, 2]) {
     for (const burners of [1, 2]) {

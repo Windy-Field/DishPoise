@@ -80,6 +80,49 @@ function cookingProgress(plan, now) {
   };
 }
 
+/* 确认稍晚时，沿原有的人手顺序向后传递延误。遇到足够长的空档即可追上原计划 */
+function keepPlanOrder(plan, now, held) {
+  var available = now;
+  var end = now;
+  var byId = new Map();
+  var rows = planRows(plan);
+  for (var row of rows) {
+    byId.set(row.id, row);
+  }
+  for (var row of rows) {
+    if (row.done) {
+      continue;
+    }
+    if (row.running) {
+      end = Math.max(end, row.until);
+      continue;
+    }
+    if (held && held.id === row.id) {
+      row.until = Math.max(now, row.until);
+      available = row.until;
+    } else if (planPassive(row)) {
+      // 尚未启动的设备必须紧跟开火或淘米。已经启动的设备继续使用原截止时刻
+      row.at = byId.get(row.needs[0]).until;
+      row.until = row.at + row.duration;
+    } else {
+      var start = Math.max(available, row.at);
+      for (var id of row.needs) {
+        start = Math.max(start, byId.get(id).until);
+      }
+      if (row.offset) {
+        start = Math.max(start, planPart(planOwner(plan, row), "simmer").at + row.offset);
+      }
+      row.at = start;
+      row.until = start + row.duration;
+      available = row.until;
+    }
+    end = Math.max(end, row.until);
+  }
+  plan.total = end;
+  plan.revision = plan.revision + 1;
+  return plan;
+}
+
 /* 所有操作先在副本中试排。过期的按钮、重复确认和越过前置步骤都不改变进度 */
 function changeCookingPlan(source, id, now, extra) {
   var plan = clonePlainData(source);
@@ -95,6 +138,7 @@ function changeCookingPlan(source, id, now, extra) {
   }
   var dish = planOwner(plan, row);
   var held = state.current;
+  var delay = now - row.until;
   if (extra) {
     if (!row.running || ![5, 10].includes(extra)) {
       return null;
@@ -125,6 +169,19 @@ function changeCookingPlan(source, id, now, extra) {
           }
         }
       }
+    }
+    // 按时完成不改变任何后续约束，保留已经选好的淘米空档和双锅交接
+    if (delay === 0 && (!held || held.until >= now)) {
+      plan.revision = plan.revision + 1;
+      return plan;
+    }
+    if (delay > 0) {
+      var stable = keepPlanOrder(clonePlainData(plan), now, held);
+      var revised = placePlan(plan, now, held);
+      if (betterPlan(planScore(revised), planScore(stable))) {
+        return revised;
+      }
+      return stable;
     }
   }
   return placePlan(plan, now, held);

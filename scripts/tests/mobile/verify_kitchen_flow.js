@@ -95,7 +95,7 @@ async function checkDinnerClock(page, panel, loaded) {
   await cooking.getByText("定点提醒", { exact: true }).click();
   const input = panel.getByLabel("开饭时间", { exact: true });
   await input.fill("19:30");
-  await panel.locator(".pot-switch .van-switch").click();
+  await panel.locator(".pot-switch .van-switch").first().click();
   const task = panel.locator(".schedule-task").first();
   await task.getByText("19:20").waitFor();
   await task.getByText("提醒", { exact: true }).click();
@@ -111,7 +111,7 @@ async function checkDinnerClock(page, panel, loaded) {
   await panel.getByText("定点提醒", { exact: true }).click();
   await task.getByText("取消提醒").waitFor();
   assert.equal(await input.inputValue(), "19:45");
-  assert.equal(await panel.locator(".pot-switch .van-switch").getAttribute("aria-checked"), "true");
+  assert.equal(await panel.locator(".pot-switch .van-switch").first().getAttribute("aria-checked"), "true");
   await task.getByText("开做 ›").click();
   assert.equal((await page.evaluate(savedKitchenState)).timers.length, 0);
 }

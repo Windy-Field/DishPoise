@@ -21,7 +21,6 @@ function createKitchenView() {
       selectedDay: days[0].key,
       dinnerSettings: settings,
       dinnerTime: dinner.time,
-      singlePot: dinner.singlePot === true,
       cookingDate: "",
       pendingDish: null,
       fridgeOnly: false,
@@ -327,7 +326,11 @@ function createKitchenView() {
 
   /* 可并行准备的菜按开始时间排序 */
   function schedule() {
-    return buildParallelSchedule(this.timedDay, this.dinnerTime, this.singlePot);
+    var draft = this.planPreview;
+    if (!draft.plan) {
+      return [];
+    }
+    return buildParallelSchedule(draft.selected, this.dinnerTime, this.planOptions.pots === 1, draft.plan);
   }
 
   /* 从菜单开做时采用该菜保存的人数 */

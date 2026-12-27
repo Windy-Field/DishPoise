@@ -351,40 +351,85 @@ function kitchenClockLabel(start) {
   return prefix + String(hours).padStart(2, "0") + ":" + String(local % 60).padStart(2, "0");
 }
 
-/* 一口锅时让耗时短的菜最后出锅，多口锅时每道菜分别倒推开做时间 */
-function buildParallelSchedule(meals, dinnerTime, singlePot) {
-  var tasks = [];
-  if (!DINNER_TIME_PATTERN.test(dinnerTime)) {
-    return tasks;
+/* 以希望开饭的当天零点为起点，负数表示前一天。预览和提醒共用同一个起点 */
+function dinnerStartMinute(plan, dinnerTime) {
+  if (!plan || !DINNER_TIME_PATTERN.test(dinnerTime)) {
+    return null;
   }
   var clock = dinnerTime.split(":");
-  var finish = Number(clock[0]) * 60 + Number(clock[1]);
-  for (var meal of meals) {
-    if (!meal.recipe || meal.done) {
-      continue;
-    }
-    var minutes = Number(meal.recipe.cookMinutes);
-    if (!Number.isFinite(minutes) || minutes <= 0) {
-      minutes = 0;
-    }
-    tasks.push({ meal: meal, label: "用时待确认", minutes: Math.ceil(minutes) });
-  }
-  tasks.sort(compareCookingTime);
-  for (var index = tasks.length - 1; index >= 0; index = index - 1) {
-    var task = tasks[index];
-    if (task.minutes) {
-      var start = finish - task.minutes;
-      task.label = kitchenClockLabel(start);
-      task.startsAt = mealStartTime(task.meal.date, start);
-      if (singlePot) {
-        finish = start;
-      }
-    }
-  }
-  return tasks;
+  return Number(clock[0]) * 60 + Number(clock[1]) - Math.ceil(plan.total / 60);
 }
 
-/* 用时长的菜先做 */
-function compareCookingTime(first, second) {
-  return second.minutes - first.minutes;
+/* 勾选、补填耗时和锅灶来自同一份草稿，重启后也按该餐的实际选择核对闹钟 */
+function prepareDinner(meals, options, avoided) {
+  var selected = [];
+  var estimate = false;
+  var warning = "";
+  var plan = null;
+  for (var meal of meals) {
+    if (!meal.recipe || meal.done || options.excluded.includes(meal.recipeId)) {
+      continue;
+    }
+    if (!(meal.recipe.cookMinutes > 0)) {
+      var duration = options.durations[meal.recipeId];
+      var recipe = Object.assign({}, meal.recipe, { cookMinutes: duration });
+      meal = Object.assign({}, meal, { recipe: recipe });
+    }
+    if (!meal.minutes && avoided && avoided.length && hasAvoidedIngredient(meal.recipe, avoided)) {
+      warning = "「" + meal.name + "」含忌口食材，请先取消勾选";
+    }
+    selected.push(meal);
+  }
+  if (!warning) {
+    try {
+      plan = buildCookingPlan(selected, options.pots, options.burners);
+      if (plan) {
+        for (var dish of plan.dishes) {
+          if (dish.fallback) {
+            estimate = true;
+          }
+        }
+      }
+    } catch (error) {
+      warning = error.message;
+    }
+  }
+  return { plan: plan, warning: warning, estimate: estimate, selected: selected };
+}
+
+/* 按每道菜第一次实际操作的时间提醒，包括洗锅和备料，不把炖煮和煮饭重复相加 */
+function buildParallelSchedule(meals, dinnerTime, singlePot, plan) {
+  if (!DINNER_TIME_PATTERN.test(dinnerTime)) {
+    return [];
+  }
+  // 兼容只传菜单和单锅开关的旧调用，界面直接传入已经算好的整餐
+  if (plan === undefined) {
+    var pots = 2;
+    if (singlePot) {
+      pots = 1;
+    }
+    var draft = prepareDinner(meals, { pots: pots, burners: pots, excluded: [], durations: {} });
+    plan = draft.plan;
+    meals = draft.selected;
+  }
+  var start = dinnerStartMinute(plan, dinnerTime);
+  var tasks = [];
+  if (start === null) {
+    return tasks;
+  }
+  var seen = new Set();
+  for (var row of planRows(plan)) {
+    if (seen.has(row.dish)) {
+      continue;
+    }
+    seen.add(row.dish);
+    var dish = planOwner(plan, row);
+    var meal = meals[dish.mealIndex];
+    var minute = start + Math.floor(row.at / 60);
+    tasks.push({
+      meal: meal, minutes: Math.ceil(meal.recipe.cookMinutes), label: kitchenClockLabel(minute),
+      startsAt: mealStartTime(meal.date, minute), firstStep: row.kind
+    });
+  }
+  return tasks;
 }

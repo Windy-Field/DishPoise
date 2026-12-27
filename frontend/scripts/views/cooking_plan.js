@@ -5,11 +5,11 @@ function createCookingPlanView() {
     return { pots: 1, burners: 1, name: "米饭", hands: 3, machine: 35, keepWarm: false };
   }
 
-  /* 预览、运行中的快照和旧版开做提醒共用选菜入口 */
+  /* 预览、运行中的快照和开做提醒共用选菜入口 */
   function planData() {
     return {
       cookingSession: null, planElapsed: 0, planOptions: planSettings(), excludedMeals: [],
-      planDurations: {}, showPlanSettings: false, showDinnerAlarms: false
+      planDurations: {}, planDrafts: {}, stoveDefaults: planSettings(), showPlanSettings: false, showDinnerAlarms: false
     };
   }
 
@@ -18,23 +18,70 @@ function createCookingPlanView() {
     this.showDinnerAlarms = false;
   }
 
-  /* 切换日期不清空正在炖煮的菜 */
+  /* 每天只记锅灶、排除的菜和补填耗时。旧版明确选择共用一口锅时沿用该设置 */
+  function dinnerDraft(date) {
+    var saved = this.planDrafts[date] || {};
+    var pots = this.stoveDefaults.pots;
+    if (this.dinnerSettings && dinnerForDay(this.dinnerSettings, date).singlePot) {
+      pots = 1;
+    }
+    var burners = this.stoveDefaults.burners;
+    if ([1, 2].includes(saved.pots) && [1, 2].includes(saved.burners)) {
+      pots = saved.pots;
+      burners = saved.burners;
+    }
+    var excluded = [];
+    if (Array.isArray(saved.excluded)) {
+      excluded = saved.excluded.slice();
+    }
+    return { pots: pots, burners: burners, excluded: excluded, durations: Object.assign(Object.create(null), saved.durations) };
+  }
+
+  /* 切换日期不清空正在炖煮的菜，也不把上一餐的勾选带到新日期 */
   function resetPlanSelection() {
-    this.excludedMeals = [];
-    this.planDurations = {};
+    var draft = this.dinnerDraft(this.selectedDay);
+    this.excludedMeals = draft.excluded;
+    this.planDurations = draft.durations;
+    this.planOptions.pots = draft.pots;
+    this.planOptions.burners = draft.burners;
     this.showPlanSettings = false;
     this.showDinnerAlarms = false;
   }
 
+  /* 页面预览直接使用当前输入，避免依赖异步写入或改变其他日期的设置 */
+  function currentDraft() {
+    return {
+      pots: this.planOptions.pots, burners: this.planOptions.burners,
+      excluded: this.excludedMeals, durations: this.planDurations
+    };
+  }
+
+  /* 只保存当前七天菜单的设置，按本机账号隔离，不改写菜谱 */
+  function savePlanDraft() {
+    var drafts = {};
+    for (var date of this.weekDates) {
+      if (this.planDrafts[date]) {
+        drafts[date] = this.planDrafts[date];
+      }
+    }
+    drafts[this.selectedDay] = clonePlainData(this.currentDraft());
+    this.planDrafts = drafts;
+    if (!writeStoredJson(this.toolsKey + ".drafts.v1", drafts)) {
+      vant.showToast("本次烹饪设置未保存，请检查本机空间");
+    }
+  }
+
   /* 恢复绝对起点，离开页面或杀进程期间的时间也算进去 */
   function restoreCookingPlan() {
-    resetPlanSelection.call(this);
+    this.planDrafts = readStoredJson(this.toolsKey + ".drafts.v1") || {};
     var saved = readStoredJson(this.toolsKey + ".cooking.v1");
     var settings = readStoredJson(this.toolsKey + ".stove.v1");
     this.planOptions = planSettings();
     if (settings && [1, 2].includes(settings.pots) && [1, 2].includes(settings.burners)) {
       this.planOptions = settings;
     }
+    this.stoveDefaults = clonePlainData(this.planOptions);
+    resetPlanSelection.call(this);
     this.cookingSession = null;
     if (validCookingPlan(saved)) {
       this.cookingSession = saved;
@@ -96,47 +143,15 @@ function createCookingPlanView() {
     } else {
       this.excludedMeals.splice(index, 1);
     }
+    this.savePlanDraft();
   }
 
   /* 未知耗时由用户补填，不能用零分钟代替 */
   function planPreview() {
-    var selected = [];
-    var estimate = false;
-    var warning = "";
-    var plan = null;
     if (this.cookingSession || this.kitchenTab !== "schedule") {
       return {};
     }
-    for (var meal of this.planChoices) {
-      if (this.excludedMeals.includes(meal.recipeId)) {
-        continue;
-      }
-      if (!(meal.recipe.cookMinutes > 0)) {
-        var duration = this.planDurations[meal.recipeId];
-        var recipe = Object.assign({}, meal.recipe, { cookMinutes: duration });
-        meal = Object.assign({}, meal, { recipe: recipe });
-      }
-      if (!meal.minutes && hasAvoidedIngredient(meal.recipe, this.userTasteProfile.avoidIngredientIds)) {
-        warning = "「" + meal.name + "」含忌口食材，请先取消勾选";
-        break;
-      }
-      selected.push(meal);
-    }
-    if (!warning) {
-      try {
-        plan = buildCookingPlan(selected, this.planOptions.pots, this.planOptions.burners);
-        if (plan) {
-          for (var dish of plan.dishes) {
-            if (dish.fallback) {
-              estimate = true;
-            }
-          }
-        }
-      } catch (error) {
-        warning = error.message;
-      }
-    }
-    return { plan: plan, warning: warning, estimate: estimate, selected: selected };
+    return prepareDinner(this.planChoices, this.currentDraft(), this.userTasteProfile.avoidIngredientIds);
   }
 
   /* 在其他日期也能回到进行中的一餐，跨午夜则直接显示旧计划 */
@@ -145,12 +160,31 @@ function createCookingPlanView() {
     return Boolean(plan && (plan.date === this.selectedDay || !this.weekDates.includes(plan.date)));
   }
 
-  /* 总耗时和操作来自同一份排程，不在界面展示时刻表 */
+  /* 总耗时、时刻表和操作来自同一份排程 */
   function displayedPlan() {
     if (this.viewingSession) {
       return this.cookingSession;
     }
     return this.planPreview.plan;
+  }
+
+  /* 明确设定目标后才展示倒推时刻。开做后以真实开始时间和最新进度为准 */
+  function planStartMinute() {
+    if (!this.viewingSession && (this.showDinnerAlarms || this.dinnerSettings[this.selectedDay])) {
+      return dinnerStartMinute(this.displayedPlan, this.dinnerTime);
+    }
+    return null;
+  }
+
+  /* 设备计时按绝对时间推进，跨日也使用设备本地日历 */
+  function expectedDinner(plan) {
+    var start = new Date(plan.startedAt);
+    var finish = new Date(plan.startedAt + plan.total * TIMER_TICK_MS);
+    var prefix = "";
+    if (finish.toDateString() !== start.toDateString()) {
+      prefix = (finish.getMonth() + 1) + "月" + finish.getDate() + "日 ";
+    }
+    return prefix + formatLocalTime(finish);
   }
 
   /* 前台提示即使在查看菜谱时也继续更新 */
@@ -275,7 +309,7 @@ function createCookingPlanView() {
     }
     if (extra) {
       var message = planOwner(source, row).name + "再等 " + extra + " 分钟，整餐约需 " +
-        Math.ceil(result.total / 60) + " 分钟。";
+        Math.ceil(result.total / 60) + " 分钟，预计 " + expectedDinner(result) + " 开饭。";
       for (var dish of result.dishes) {
         var finish = planPart(dish, "finish");
         if (finish && !finish.done && finish.at > planPart(planOwner(source, finish), "finish").at) {
@@ -361,9 +395,11 @@ function createCookingPlanView() {
     },
     computed: {
       planChoices: planChoices, planPreview: planPreview, viewingSession: viewingSession, displayedPlan: displayedPlan,
-      liveProgress: liveProgress, planOutline: planOutline, planSignals: planSignals
+      planStartMinute: planStartMinute, liveProgress: liveProgress, planOutline: planOutline, planSignals: planSignals
     },
     methods: {
+      dinnerDraft: dinnerDraft, currentDraft: currentDraft, savePlanDraft: savePlanDraft,
+      kitchenClockLabel: kitchenClockLabel, expectedDinner: expectedDinner,
       planOwner: planOwner, tickCookingPlan: tickCookingPlan, togglePlanChoice: togglePlanChoice,
       addPlanRice: addPlanRice, startCookingPlan: startCookingPlan, actOnPlan: actOnPlan,
       pausePlan: pausePlan, closeCookingPlan: closeCookingPlan, syncPlanFinish: syncPlanFinish

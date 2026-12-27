@@ -2118,10 +2118,10 @@
               </div>
               <div class="plan-options" v-if="showPlanSettings">
                 <div class="plan-setting">可用锅具
-                  <van-stepper v-model="planOptions.pots" :min="1" :max="2" integer disable-input button-size="30" aria-label="可用锅具"></van-stepper>
+                  <van-stepper v-model="planOptions.pots" @change="savePlanDraft" :min="1" :max="2" integer disable-input button-size="30" aria-label="可用锅具"></van-stepper>
                 </div>
                 <div class="plan-setting">灶眼
-                  <van-stepper v-model="planOptions.burners" :min="1" :max="2" integer disable-input button-size="30" aria-label="可用灶眼"></van-stepper>
+                  <van-stepper v-model="planOptions.burners" @change="savePlanDraft" :min="1" :max="2" integer disable-input button-size="30" aria-label="可用灶眼"></van-stepper>
                 </div>
                 <div class="plan-setting">主食
                   <van-radio-group v-model="planOptions.name" direction="horizontal" icon-size="17" aria-label="电饭煲主食">
@@ -2141,7 +2141,7 @@
                 <label><input type="checkbox" :checked="!excludedMeals.includes(meal.recipeId)"
                     @change="togglePlanChoice(meal.recipeId)">{{ meal.name }}</label>
                 <input v-if="!(meal.recipe.cookMinutes > 0)" type="number" inputmode="numeric" placeholder="分钟"
-                  :aria-label="meal.name + '预计分钟'" v-model.number="planDurations[meal.recipeId]" min="1">
+                  :aria-label="meal.name + '预计分钟'" v-model.number="planDurations[meal.recipeId]" min="1" :max="toolLimits.maxMinutes" @change="savePlanDraft">
                 <button v-if="meal.temporary && !meal.minutes" class="row-action" @click="addMeal(meal.recipe, meal.servings)">加入菜单</button>
                 <button v-if="meal.temporary" class="row-action" :aria-label="'移除' + meal.name"
                   @click="removeQuickTask(meal.date, meal.recipeId)"><van-icon name="cross"></van-icon></button>
@@ -2157,10 +2157,15 @@
                   <small v-else>{{ displayedPlan.dishes.length }} 样 · 一人下厨</small>
                 </div>
                 <template v-if="!viewingSession">
+                  <button class="row-action" @click="showDinnerAlarms = true">
+                    <template v-if="planStartMinute !== null">{{ kitchenClockLabel(planStartMinute) }} 开做 · {{ dinnerTime }} 开饭 ›</template>
+                    <template v-else>按开饭时间倒推 ›</template>
+                  </button>
                   <p v-if="planPreview.estimate" class="helper">标有「整道估算」的菜会留出整段操作时间。</p>
                   <van-button type="primary" block round @click="startCookingPlan">开始烹饪</van-button>
                 </template>
                 <template v-else-if="!liveProgress.complete">
+                  <p v-if="!cookingSession.paused" class="helper">预计 {{ expectedDinner(cookingSession) }} 开饭</p>
                   <van-progress :percentage="Math.round(liveProgress.count * 100 / liveProgress.rows.length)" :show-pivot="false"></van-progress>
                   <div aria-live="polite">
                     <p v-if="cookingSession.paused">已暂停安排，正在运行的计时会继续。</p>
@@ -2217,7 +2222,7 @@
                   :aria-current="viewingSession && liveProgress.current === row && 'step'">
                   <span class="plan-index" aria-hidden="true"><van-icon v-if="row.done" name="success"></van-icon><template v-else>{{ i + 1 }}</template></span>
                   <div>
-                    <small>{{ planOwner(displayedPlan, row).name }}
+                    <small><template v-if="planStartMinute !== null">{{ kitchenClockLabel(planStartMinute + Math.floor(row.at / 60)) }} · </template>{{ planOwner(displayedPlan, row).name }}
                       <template v-if="displayedPlan.pots > 1 && !planOwner(displayedPlan, row).cooker && row.kind !== 'prep'">
                         · {{ planOwner(displayedPlan, row).pot + 1 }} 号锅</template>
                       <template v-if="planOwner(displayedPlan, row).fallback"> · 整道估算</template>
@@ -2241,12 +2246,20 @@
           <div v-if="kitchenTab === 'schedule' && showDinnerAlarms && !cookingSession" class="schedule-view">
             <button class="row-action" @click="showDinnerAlarms = false">‹ 返回烹饪计划</button>
             <label class="kitchen-row">希望几点开饭<input type="time" v-model="dinnerTime" @change="rememberDinner" aria-label="开饭时间"></label>
-            <label class="pot-switch">共用一口锅，逐道做<van-switch v-model="singlePot" size="22" @change="rememberDinner"></van-switch></label>
+            <label class="pot-switch">使用第二口锅
+              <van-switch v-model="planOptions.pots" :active-value="2" :inactive-value="1" size="22" @change="rememberDinner"></van-switch>
+            </label>
+            <label v-if="planOptions.pots === 2" class="pot-switch">同时使用两个灶眼
+              <van-switch v-model="planOptions.burners" :active-value="2" :inactive-value="1" size="22" @change="rememberDinner"></van-switch>
+            </label>
             <button v-if="dayShortages.length" class="row-action" @click="shopForDay">
               还缺 {{ dayShortages.length }} 种食材，查看清单 ›
             </button>
             <p v-if="!timedDay.length" class="helper">选道菜或填入耗时，就能算出几点开始</p>
+            <p v-else-if="planPreview.warning" class="plan-warning">{{ planPreview.warning }}。请返回烹饪计划调整。</p>
+            <p v-else-if="!planPreview.selected.length" class="helper">请返回烹饪计划，勾选这顿要做的菜。</p>
             <p v-else-if="!schedule.length" class="helper">选好时间就能倒推几点开做</p>
+            <p v-else class="helper">按勾选的菜和锅灶安排，提醒时间从每道菜的第一步算起，含备料或洗锅。</p>
             <div v-for="task in schedule" :key="task.meal.recipeId" class="task-group">
               <div class="kitchen-row schedule-task">
               <strong>{{ task.label }}</strong>
@@ -2470,10 +2483,10 @@
   <script src="data/photo_credits.js"></script>
   <script src="scripts/services/kitchen_context.js?v=1.25.0"></script>
   <script src="scripts/services/kitchen_flow.js?v=1.24.1-purchase"></script>
-  <script src="scripts/services/kitchen_service.js?v=1.24.0"></script>
-  <script src="scripts/services/meal_task_templates.js?v=1.25.0"></script>
-  <script src="scripts/services/meal_scheduler.js?v=1.25.0"></script>
-  <script src="scripts/services/meal_progress.js?v=1.25.0"></script>
+  <script src="scripts/services/kitchen_service.js?v=1.26.2"></script>
+  <script src="scripts/services/meal_task_templates.js?v=1.26.2"></script>
+  <script src="scripts/services/meal_scheduler.js?v=1.26.2"></script>
+  <script src="scripts/services/meal_progress.js?v=1.26.2"></script>
   <script src="scripts/services/recipe_picks.js?v=1.17.0"></script>
   <script src="data/request_rules.js?v=1.22.1"></script>
   <script src="scripts/services/search_intent.js?v=1.24.0"></script>
@@ -2525,11 +2538,11 @@
 
   <!-- 各功能先提供 Vue 配置，最后由入口组合并挂载 -->
   <script src="scripts/views/library.js?v=1.22.1"></script>
-  <script src="scripts/views/meal_reminders.js?v=1.22.0"></script>
-  <script src="scripts/views/kitchen_flow.js?v=1.25.0"></script>
+  <script src="scripts/views/meal_reminders.js?v=1.26.2"></script>
+  <script src="scripts/views/kitchen_flow.js?v=1.26.2"></script>
   <script src="scripts/views/kitchen_tools.js?v=1.25.0"></script>
-  <script src="scripts/views/cooking_plan.js?v=1.25.0"></script>
-  <script src="scripts/views/kitchen.js?v=1.24.0"></script>
+  <script src="scripts/views/cooking_plan.js?v=1.26.2"></script>
+  <script src="scripts/views/kitchen.js?v=1.26.2"></script>
   <script src="scripts/views/navigation.js?v=1.24.0"></script>
   <script src="scripts/views/updates.js?v=1.26.1"></script>
   <script src="scripts/views/home_search.js?v=1.24.0"></script>

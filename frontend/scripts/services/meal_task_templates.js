@@ -56,7 +56,7 @@ function planDish(meal, index) {
   }
   var group = {
     recipeId: meal.recipeId, name: meal.name, servings: meal.servings, manual: Boolean(meal.minutes),
-    id: "d" + index, tolerance: 3, weight: 3, rows: [], pot: 0, fallback: false
+    id: "d" + index, mealIndex: index, tolerance: 3, weight: 3, rows: [], pot: 0, fallback: false
   };
   var steps = recipe.steps || [];
 
