@@ -96,7 +96,6 @@ function placePlan(plan, now, held) {
   var stoves = [now, now];
   var hot = [];
   var cooker = null;
-  var last = null;
   var end = now;
 
   /* 新的操作先在人手日历中占位，已完成的步骤沿用实际结束时间 */
@@ -118,6 +117,23 @@ function placePlan(plan, now, held) {
       book(row, planFreeStart(busy, at, [{ offset: 0, duration: row.duration }]));
     }
     return row.until;
+  }
+
+  /* 只向后移动尚未开始的人手操作，不跨过下游任务，不碰设备计时 */
+  function postpone(row, limit) {
+    if (!row || row.done || row === held || row.until >= limit) {
+      return;
+    }
+    var position = busy.indexOf(row);
+    if (position < 0) {
+      return;
+    }
+    busy.splice(position, 1);
+    var late = planLateStart(busy, limit, row.duration);
+    if (row.kind === "prep" && late < limit - row.duration && late >= row.at + 60) {
+      late = planLateStart(busy, late + row.duration - 60, row.duration);
+    }
+    book(row, Math.max(row.at, late));
   }
 
   if (held) {
@@ -198,7 +214,6 @@ function placePlan(plan, now, held) {
     pots[dish.pot] = finish.until;
     stoves[dish.stove] = finish.until;
     end = Math.max(end, finish.until);
-    last = dish;
   }
   if (rice && !load.done) {
     if (!plan.riceFirst && load !== held) {
@@ -218,25 +233,30 @@ function placePlan(plan, now, held) {
   if (rice && !rice.done) {
     end = Math.max(end, rice.until);
   }
-  // 饭还没好时洗锅可以先做，最后的快炒等到能趁热上桌时再开始
-  if (last && !planPart(last, "fire")) {
-    var fry = planPart(last, "finish");
-    if (fry !== held && fry.until < end) {
-      busy.splice(busy.indexOf(fry), 1);
-      book(fry, Math.max(fry.at, planLateStart(busy, end, fry.duration)));
+  // 从开饭时刻向前安排快炒。前一道菜必须在复用锅具、灶眼之前离火
+  var stoveLimit = [end, end];
+  var potLimit = [end, end];
+  for (var index = hot.length - 1; index >= 0; index = index - 1) {
+    var dish = hot[index];
+    var finish = planPart(dish, "finish");
+    if (finish.done) {
+      continue;
     }
-  }
-  // 尽量临近下锅再切配。保留回锅前的空档，避免临时打断手上的操作
-  for (var dish of hot) {
-    var prep = planPart(dish, "prep");
-    if (prep && !prep.done && prep !== held) {
-      var next = planPart(dish, "fire") || planPart(dish, "finish");
-      busy.splice(busy.indexOf(prep), 1);
-      var late = planLateStart(busy, next.at, prep.duration);
-      if (late < next.at - prep.duration && late >= prep.at + 60) {
-        late = planLateStart(busy, late + prep.duration - 60, prep.duration);
-      }
-      book(prep, Math.max(prep.at, late));
+    var fire = planPart(dish, "fire");
+    if (!fire) {
+      postpone(finish, Math.min(stoveLimit[dish.stove], potLimit[dish.pot]));
+    }
+    var first = fire || finish;
+    var wash = planPart(dish, "wash");
+    // 若上一锅是快炒，洗锅也可随之推后。炖菜收汁后仍可立即洗锅
+    if (wash && index >= plan.pots && !planPart(hot[index - plan.pots], "fire")) {
+      postpone(wash, first.at);
+    }
+    postpone(planPart(dish, "prep"), first.at);
+    stoveLimit[dish.stove] = first.at;
+    potLimit[dish.pot] = first.at;
+    if (wash) {
+      potLimit[dish.pot] = wash.at;
     }
   }
   plan.total = end;

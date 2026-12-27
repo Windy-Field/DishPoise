@@ -267,7 +267,6 @@ function createKitchenFlowView() {
   function loadDinner() {
     var saved = dinnerForDay(this.dinnerSettings, this.selectedDay);
     this.dinnerTime = saved.time;
-    this.singlePot = saved.singlePot;
   }
 
   /* 首页只显示今天的安排，不跟着选中的日期改变 */
@@ -286,7 +285,8 @@ function createKitchenFlowView() {
         settings[date] = this.dinnerSettings[date];
       }
     }
-    settings[this.selectedDay] = { time: this.dinnerTime, singlePot: this.singlePot };
+    this.savePlanDraft();
+    settings[this.selectedDay] = { time: this.dinnerTime, singlePot: this.planOptions.pots === 1 };
     this.dinnerSettings = settings;
     if (!writeStoredJson(KITCHEN_KEYS.dinner, settings)) {
       vant.showToast("本次开饭时间仅在当前页面生效");

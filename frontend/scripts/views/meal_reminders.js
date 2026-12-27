@@ -27,6 +27,7 @@ function createMealReminderView() {
       vant.showToast("请先清理已完成的计时");
       return;
     }
+    this.rememberDinner();
     var seconds = Math.ceil((task.startsAt - now) / TIMER_TICK_MS);
     var timer = {
       id: nextNotificationId(this.timers),
@@ -73,8 +74,20 @@ function createMealReminderView() {
     if (this.loadedLibraries < 2) {
       return;
     }
+    var dates = new Set();
+    for (var timer of this.timers) {
+      if (timer.mealDate) {
+        dates.add(timer.mealDate);
+      }
+    }
+    if (!dates.size) {
+      return;
+    }
     var expected = new Map();
     for (var day of this.days) {
+      if (!dates.has(day.key)) {
+        continue;
+      }
       var meals = [];
       for (var meal of this.timedMeals) {
         if (meal.date === day.key) {
@@ -82,7 +95,8 @@ function createMealReminderView() {
         }
       }
       var settings = dinnerForDay(this.dinnerSettings, day.key);
-      var tasks = buildParallelSchedule(meals, settings.time, settings.singlePot);
+      var draft = prepareDinner(meals, this.dinnerDraft(day.key), this.userTasteProfile.avoidIngredientIds);
+      var tasks = buildParallelSchedule(draft.selected, settings.time, settings.singlePot, draft.plan);
       for (var task of tasks) {
         expected.set(mealDoneKey(day.key, task.meal.recipeId), task.startsAt);
       }
@@ -119,7 +133,9 @@ function createMealReminderView() {
       currentMinute: refreshMealDates,
       loadedLibraries: reconcileMealReminders,
       timedMeals: reconcileMealReminders,
-      dinnerSettings: reconcileMealReminders
+      dinnerSettings: reconcileMealReminders,
+      planDrafts: reconcileMealReminders,
+      "userTasteProfile.avoidIngredientIds": { handler: reconcileMealReminders, deep: true }
     },
     methods: {
       mealReminder: mealReminder,

@@ -267,7 +267,8 @@ function verifyShopping(context) {
   assertTrue(rows.length === 2 && rows[0].missing === 200, "库存只能在汇总后扣减一次");
   assertTrue(rows[1].notes.length === 2 && !rows[1].missing, "无克重食材应当逐项保留原文");
   var tasks = context.buildParallelSchedule(meals, "00:10");
-  assertTrue(tasks[0].label === "前一天 23:45", "跨午夜时应提示前一天开始");
+  assertTrue(tasks[0].label === "前一天 23:20" && tasks[1].label === "前一天 23:45",
+    "跨午夜的两道整段操作即使有两口锅，也不能安排一个人同时完成");
 }
 
 /* 库存按克重分配，后一天采购要考虑前一天尚未补足的份量 */
@@ -322,7 +323,8 @@ function verifyKitchenFlowLogic(context) {
   assertTrue(tasks[0].startsAt === new Date(2026, 11, 31, 23, 45).getTime(), "跨年提醒日期错误");
   var extra = { date: dates[1], recipe: { name: "炒蛋", cookMinutes: 10 } };
   var serial = context.buildParallelSchedule([second, extra], "18:30", true);
-  assertTrue(serial[0].label === "17:55" && serial[1].label === "18:20", "一口锅应逐道倒推");
+  assertTrue(serial[0].label === "17:53" && serial[1].label === "18:18" && serial[1].firstStep === "wash",
+    "一口锅应预留两分钟洗锅，在第二道菜的第一步开始前提醒");
   assertTrue(context.kitchenClockLabel(-1500) === "提前 2 天 23:00", "长时间备料要显示正确的天数");
 }
 
